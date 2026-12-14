@@ -28,9 +28,6 @@ import '../../support/comic_source_fixture.dart';
 import '../../support/cover_cache_fixture.dart';
 
 class _PageHistory extends Fake implements HistoryManager {
-  @override
-  int get connectionGeneration => 1;
-
   History? item;
   @override
   History? find(String id, ComicType type) => item?.copy();

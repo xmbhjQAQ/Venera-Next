@@ -38,7 +38,6 @@ Future<ChapterReadEditResult> editChapterRead({
   final position = chapters.positionAt(chapter);
   final historyId = id ?? comic.id;
   final historyType = type ?? comic.historyType;
-  final generation = manager.connectionGeneration;
   History? before;
   History? after;
   var changedCount = 0;
@@ -128,8 +127,6 @@ Future<ChapterReadEditResult> editChapterRead({
   if (!wrote || after == null) return const ChapterReadEditResult(0, null);
   final snapshot = after!;
   Future<bool> undo() async {
-    // A restored backup may contain an identical row in a different database.
-    if (manager.connectionGeneration != generation) return false;
     if (before == null) {
       return manager.deleteChapterHistoryIf(
         historyId,

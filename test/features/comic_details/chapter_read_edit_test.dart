@@ -182,17 +182,6 @@ void main() {
       expect(getHistory(), isNull);
     },
   );
-  test(
-    'undo cannot delete an identical record after reopening storage',
-    () async {
-      final result = await edit(1, ChapterReadAction.markRead);
-      manager.close();
-      await manager.init();
-      expect(await result.undo!(), isFalse);
-      expect(getHistory()!.readEpisode, {'1-1'});
-    },
-  );
-
   test('undo cannot overwrite later staged reading', () async {
     final result = await edit(1, ChapterReadAction.markRead);
     final reader = manager.openReaderHistory(getHistory()!);
