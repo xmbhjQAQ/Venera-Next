@@ -27,9 +27,36 @@ import 'package:venera_next/network/images.dart';
 import '../../support/comic_source_fixture.dart';
 import '../../support/cover_cache_fixture.dart';
 
-class _EmptyHistory extends Fake implements HistoryManager {
+class _PageHistory extends Fake implements HistoryManager {
   @override
-  History? find(String id, ComicType type) => null;
+  int get connectionGeneration => 1;
+
+  History? item;
+  @override
+  History? find(String id, ComicType type) => item?.copy();
+
+  @override
+  Future<bool> editChapterHistory(
+    String id,
+    ComicType type,
+    History? Function(History?) edit,
+  ) async {
+    final updated = edit(item?.copy());
+    if (updated == null) return false;
+    item = updated;
+    return true;
+  }
+
+  @override
+  Future<bool> deleteChapterHistoryIf(
+    String id,
+    ComicType type,
+    bool Function(History) predicate,
+  ) async {
+    if (item == null || !predicate(item!)) return false;
+    item = null;
+    return true;
+  }
 }
 
 class _CachedFile extends Fake implements File {
@@ -92,9 +119,11 @@ void main() {
     },
   );
 
-  testWidgets('list cover stays in details, the viewer, and manual refresh', (
-    tester,
-  ) async {
+  Future<void> exercisePage(
+    WidgetTester tester, {
+    bool chapters = false,
+  }) async {
+    final history = _PageHistory();
     const id = 'comic';
     const sourceKey = 'source';
     const listUrl = 'https://fixture.invalid/list.png';
@@ -165,6 +194,7 @@ void main() {
           'tags': <String, List<String>>{},
           'sourceKey': sourceKey,
           'comicId': id,
+          if (chapters) 'chapters': {'a': 'First', 'b': 'Second', 'c': 'Third'},
         }),
       ),
     );
@@ -199,7 +229,7 @@ void main() {
         FavoritesScope(
           manager: favorites,
           child: HistoryScope(
-            manager: _EmptyHistory(),
+            manager: history,
             child: MaterialApp(
               home: Scaffold(
                 body: Builder(
@@ -223,6 +253,30 @@ void main() {
       await tester.tap(find.byType(SimpleComicTile));
       await tester.pumpAndSettle();
       final details = find.byType(ComicPage);
+      if (chapters) {
+        Future<void> mark() async {
+          await tester.ensureVisible(find.text('Second'));
+          await tester.pumpAndSettle();
+          await tester.longPress(find.text('Second'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Mark as read up to this chapter'));
+          await tester.pumpAndSettle();
+          expect(history.item!.readEpisode, {'1', '2'});
+          expect(history.item!.ep, 3);
+          expect(find.text('Chapters marked as read: 2'), findsOneWidget);
+        }
+
+        await mark();
+        await tester.tap(find.text('Undo'));
+        await tester.pumpAndSettle();
+        expect(history.item, isNull);
+        await mark();
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+        expect(find.byType(SnackBar), findsNothing);
+        expect(history.item!.ep, 3);
+        return;
+      }
       final cover = find.descendant(
         of: details,
         matching: find.byType(ComicCoverImage),
@@ -278,5 +332,16 @@ void main() {
       favorites.close();
       await manager.dispose();
     }
-  });
+  }
+
+  testWidgets(
+    'list cover stays in details, the viewer, and manual refresh',
+    (tester) => exercisePage(tester),
+  );
+  testWidgets(
+    'chapter edit can be undone until the four-second notice expires',
+    (tester) async {
+      await exercisePage(tester, chapters: true);
+    },
+  );
 }

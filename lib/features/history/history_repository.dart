@@ -202,9 +202,9 @@ class HistoryRepository {
       .map((row) => (row['id'] as String, row['type'] as int))
       .toList();
 
-  String get _insertHistorySql =>
+  String _insertHistorySql({required bool preserveOtherSources}) =>
       """
-        insert or replace into $_table (id, title, subtitle, cover, time, type, ep, page, readEpisode, max_page, max_chapter, chapter_group, chapter_title, group_title)
+        insert or ${preserveOtherSources ? 'abort' : 'replace'} into $_table (id, title, subtitle, cover, time, type, ep, page, readEpisode, max_page, max_chapter, chapter_group, chapter_title, group_title)
         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
       """;
 
@@ -288,32 +288,55 @@ class HistoryRepository {
 
   void _writeHistory(History item, {required bool replaceMetadata}) {
     runSqliteTransaction(db, () {
-      db.execute(_updateHistorySql, [
-        item.time.millisecondsSinceEpoch,
-        item.ep,
-        item.page,
-        item.readEpisode.join(','),
-        item.maxPage,
-        item.maxChapter,
-        item.group,
-        item.chapterTitle,
-        item.groupTitle,
-        item.id,
-        item.type.value,
-      ]);
-      if (db.updatedRows == 0) {
-        db.execute(_insertHistorySql, _historyValues(item));
-      } else if (replaceMetadata) {
-        updateMetadata(
-          item.id,
-          item.type.value,
-          title: item.title,
-          subtitle: item.subtitle,
-          cover: item.cover,
-        );
-      }
+      _writeHistoryInTransaction(item, replaceMetadata: replaceMetadata);
     }, immediate: true);
   }
+
+  void _writeHistoryInTransaction(
+    History item, {
+    required bool replaceMetadata,
+    bool preserveOtherSources = false,
+  }) {
+    db.execute(_updateHistorySql, [
+      item.time.millisecondsSinceEpoch,
+      item.ep,
+      item.page,
+      item.readEpisode.join(','),
+      item.maxPage,
+      item.maxChapter,
+      item.group,
+      item.chapterTitle,
+      item.groupTitle,
+      item.id,
+      item.type.value,
+    ]);
+    if (db.updatedRows == 0) {
+      db.execute(
+        _insertHistorySql(preserveOtherSources: preserveOtherSources),
+        _historyValues(item),
+      );
+    } else if (replaceMetadata) {
+      updateMetadata(
+        item.id,
+        item.type.value,
+        title: item.title,
+        subtitle: item.subtitle,
+        cover: item.cover,
+      );
+    }
+  }
+
+  /// Runs a read and its conditional mutation in one immediate transaction.
+  T chapterTransaction<T>(T Function(HistoryRepository repository) action) =>
+      runSqliteTransaction(db, () => action(this), immediate: true);
+
+  /// Let legacy (id, type) keys coexist. On an id-only schema a manual edit
+  /// must fail rather than replace another source's history.
+  void writeChapterInTransaction(History item) => _writeHistoryInTransaction(
+    item,
+    replaceMetadata: false,
+    preserveOtherSources: true,
+  );
 
   void addReadDuration(History item, int durationMs) {
     runSqliteTransaction(db, () {

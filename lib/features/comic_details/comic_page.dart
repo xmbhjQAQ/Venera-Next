@@ -22,6 +22,7 @@ import 'package:venera_next/features/comic_widgets/comic_widgets.dart';
 import 'package:venera_next/features/comic_details/action_button.dart';
 import 'package:venera_next/features/comic_details/actions.dart';
 import 'package:venera_next/features/comic_details/chapters.dart';
+import 'package:venera_next/features/comic_details/chapter_read_edit.dart';
 import 'package:venera_next/features/comic_details/comments_preview.dart';
 import 'package:venera_next/features/comic_details/cover_viewer.dart';
 import 'package:venera_next/features/comic_details/thumbnails.dart';
@@ -112,7 +113,10 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
   @override
   Widget build(BuildContext context) {
     contextMenus.revalidate();
-    return ImageSaveBinding(work: _saves, child: super.build(context));
+    return ImageSaveBinding(
+      work: _saves,
+      child: ScaffoldMessenger(key: _messages, child: super.build(context)),
+    );
   }
 
   @override
@@ -468,7 +472,11 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
   }
 
   Widget buildActions() {
-    bool hasHistory = history != null && (history!.ep > 1 || history!.page > 1);
+    final hasHistory =
+        history != null &&
+        (history!.ep > 1 ||
+            history!.page > 1 ||
+            (comic.chapters?.isGrouped == true && (history!.group ?? 1) > 1));
     bool hasUpdate = FavoritesScope.read(
       context,
     ).hasNewUpdate(comic.id, comic.comicType);
@@ -843,14 +851,107 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
     );
   }
 
+  final _messages = GlobalKey<ScaffoldMessengerState>();
+
+  void _chapterNotice(String message, {VoidCallback? undo}) {
+    _messages.currentState
+      ?..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
+          persist: false,
+          action: undo == null
+              ? null
+              : SnackBarAction(label: 'Undo'.tl, onPressed: undo),
+        ),
+      );
+  }
+
+  Future<void> _markChapter(
+    ComicDetails target,
+    int chapter,
+    ChapterReadAction action,
+  ) async {
+    if (!isComicActive(target)) return;
+    final chapters = target.chapters!;
+    final position = chapters.positionAt(chapter);
+    final title = (position.group == null
+        ? chapters.allChapters
+        : chapters.getGroupByIndex(position.group! - 1))[position.id]!;
+    try {
+      final result = await editChapterRead(
+        manager: HistoryScope.read(context),
+        comic: target,
+        id: widget.id,
+        type: ComicType(widget.sourceKey.hashCode),
+        chapters: chapters,
+        chapter: chapter,
+        action: action,
+      );
+      if (!isComicActive(target)) return;
+      onReadEnd();
+      final undo = result.undo;
+      if (undo == null) {
+        _chapterNotice(
+          (action.read
+                  ? 'These chapters are already read'
+                  : 'These chapters are already unread')
+              .tl,
+        );
+        return;
+      }
+      final message = switch (result.changedCount) {
+        0 => 'Reading position updated'.tl,
+        _ when !action.single =>
+          (action.read
+                  ? 'Chapters marked as read: @count'
+                  : 'Chapters marked as unread: @count')
+              .tlParams({'count': result.changedCount}),
+        _ =>
+          (action.read
+                  ? 'Marked @chapter as read'
+                  : 'Marked @chapter as unread')
+              .tlParams({'chapter': title}),
+      };
+      _chapterNotice(
+        message,
+        undo: () async {
+          if (!isComicActive(target)) return;
+          try {
+            final restored = await undo();
+            if (!isComicActive(target)) return;
+            onReadEnd();
+            if (!restored) {
+              _chapterNotice('Cannot undo this chapter change.'.tl);
+            }
+          } catch (error, stack) {
+            Log.error('Undo chapter status', error, stack);
+            if (isComicActive(target)) {
+              _chapterNotice('Could not save chapter status'.tl);
+            }
+          }
+        },
+      );
+    } catch (error, stack) {
+      Log.error('Edit chapter status', error, stack);
+      if (isComicActive(target)) {
+        _chapterNotice('Could not save chapter status'.tl);
+      }
+    }
+  }
+
   Widget buildChapters() {
-    if (comic.chapters == null) {
+    final target = comic;
+    if (target.chapters == null) {
       return const SliverPadding(padding: EdgeInsets.zero);
     }
     return ComicChaptersView(
-      chapters: comic.chapters!,
+      chapters: target.chapters!,
       history: history,
       readChapter: (chapter) => read(chapter),
+      onMarkChapter: (chapter, action) => _markChapter(target, chapter, action),
     );
   }
 

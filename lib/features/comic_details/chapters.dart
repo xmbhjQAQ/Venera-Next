@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:venera_next/components/appbar.dart';
+import 'package:venera_next/features/comic_details/chapter_read_edit.dart';
 import 'package:venera_next/components/gesture.dart';
 import 'package:venera_next/components/layout.dart';
 import 'package:venera_next/components/settings_save_state.dart';
@@ -21,6 +22,7 @@ class ComicChaptersView extends StatefulWidget {
     required this.chapters,
     this.history,
     required this.readChapter,
+    this.onMarkChapter,
   });
 
   final ComicChapters chapters;
@@ -28,6 +30,8 @@ class ComicChaptersView extends StatefulWidget {
   final History? history;
 
   final void Function(int chapter) readChapter;
+
+  final void Function(int chapter, ChapterReadAction action)? onMarkChapter;
 
   @override
   State<ComicChaptersView> createState() => _ComicChaptersViewState();
@@ -86,6 +90,7 @@ class _ComicChaptersViewState extends SettingsSaveState<ComicChaptersView> {
             chapters: widget.chapters,
             history: widget.history,
             readChapter: widget.readChapter,
+            onMarkChapter: widget.onMarkChapter,
             reverse: reverse,
             orderControl: orderControl,
           )
@@ -93,6 +98,7 @@ class _ComicChaptersViewState extends SettingsSaveState<ComicChaptersView> {
             chapters: widget.chapters,
             history: widget.history,
             readChapter: widget.readChapter,
+            onMarkChapter: widget.onMarkChapter,
             reverse: reverse,
             orderControl: orderControl,
           );
@@ -110,6 +116,7 @@ class _NormalComicChapters extends StatefulWidget {
     required this.chapters,
     this.history,
     required this.readChapter,
+    this.onMarkChapter,
     required this.reverse,
     required this.orderControl,
   });
@@ -121,6 +128,7 @@ class _NormalComicChapters extends StatefulWidget {
   final History? history;
 
   final void Function(int chapter) readChapter;
+  final void Function(int chapter, ChapterReadAction action)? onMarkChapter;
 
   @override
   State<_NormalComicChapters> createState() => _NormalComicChaptersState();
@@ -198,29 +206,14 @@ class _NormalComicChaptersState extends State<_NormalComicChapters> {
                     history?.readEpisode.contains((i + 1).toString()) ?? false;
                 return Padding(
                   padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
-                  child: Material(
+                  child: _ChapterButton(
+                    title: value,
+                    visited: visited,
+                    chapter: i + 1,
+                    onRead: widget.readChapter,
+                    onMark: widget.onMarkChapter,
                     color: context.colorScheme.surfaceContainer,
-                    borderRadius: BorderRadius.circular(16),
-                    child: ClickInkWell(
-                      onTap: () => widget.readChapter(i + 1),
-                      borderRadius: BorderRadius.circular(16),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Center(
-                          child: Text(
-                            value,
-                            maxLines: 1,
-                            textAlign: TextAlign.center,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: visited
-                                  ? context.colorScheme.outline
-                                  : null,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                    radius: 16,
                   ),
                 );
               }, childCount: length),
@@ -257,6 +250,7 @@ class _GroupedComicChapters extends StatefulWidget {
     required this.chapters,
     this.history,
     required this.readChapter,
+    this.onMarkChapter,
     required this.reverse,
     required this.orderControl,
   });
@@ -268,6 +262,7 @@ class _GroupedComicChapters extends StatefulWidget {
   final History? history;
 
   final void Function(int chapter) readChapter;
+  final void Function(int chapter, ChapterReadAction action)? onMarkChapter;
 
   @override
   State<_GroupedComicChapters> createState() => _GroupedComicChaptersState();
@@ -414,29 +409,14 @@ class _GroupedComicChaptersState extends State<_GroupedComicChapters>
                 }
                 return Padding(
                   padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
-                  child: Material(
+                  child: _ChapterButton(
+                    title: value,
+                    visited: visited,
+                    chapter: chapterIndex + 1,
+                    onRead: widget.readChapter,
+                    onMark: widget.onMarkChapter,
                     color: context.colorScheme.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(12),
-                    child: ClickInkWell(
-                      onTap: () => widget.readChapter(chapterIndex + 1),
-                      borderRadius: BorderRadius.circular(12),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Center(
-                          child: Text(
-                            value,
-                            maxLines: 1,
-                            textAlign: TextAlign.center,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: visited
-                                  ? context.colorScheme.outline
-                                  : null,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                    radius: 12,
                   ),
                 );
               }, childCount: length),
@@ -464,6 +444,98 @@ class _GroupedComicChaptersState extends State<_GroupedComicChapters>
           ],
         );
       },
+    );
+  }
+}
+
+class _ChapterButton extends StatelessWidget {
+  const _ChapterButton({
+    required this.title,
+    required this.visited,
+    required this.chapter,
+    required this.onRead,
+    required this.onMark,
+    required this.color,
+    required this.radius,
+  });
+
+  final String title;
+  final bool visited;
+  final int chapter;
+  final void Function(int) onRead;
+  final void Function(int, ChapterReadAction)? onMark;
+  final Color color;
+  final double radius;
+
+  Future<void> _showMenu(BuildContext context) async {
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final button = context.findRenderObject()! as RenderBox;
+    final topLeft = button.localToGlobal(Offset.zero, ancestor: overlay);
+    const menuHeight = kMinInteractiveDimension * 4;
+    final top = topLeft.dy >= menuHeight + 8
+        ? topLeft.dy - menuHeight
+        : topLeft.dy + button.size.height;
+    final choice = await showMenu<ChapterReadAction>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(topLeft.dx, top, button.size.width, 0),
+        Offset.zero & overlay.size,
+      ),
+      menuPadding: EdgeInsets.zero,
+      items: [
+        PopupMenuItem(
+          value: visited
+              ? ChapterReadAction.markUnread
+              : ChapterReadAction.markRead,
+          child: Text(
+            (visited ? 'Mark chapter as unread' : 'Mark chapter as read').tl,
+          ),
+        ),
+        PopupMenuItem(
+          value: ChapterReadAction.markThrough,
+          child: Text('Mark as read up to this chapter'.tl),
+        ),
+        PopupMenuItem(
+          value: ChapterReadAction.unreadThrough,
+          child: Text('Mark as unread up to this chapter'.tl),
+        ),
+        PopupMenuItem(
+          value: ChapterReadAction.unreadFrom,
+          child: Text('Mark as unread from this chapter'.tl),
+        ),
+      ],
+    );
+    if (choice != null && context.mounted) {
+      onMark?.call(chapter, choice);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: color,
+      borderRadius: BorderRadius.circular(radius),
+      child: ClickInkWell(
+        onTap: () => onRead(chapter),
+        onLongPress: onMark == null ? null : () => _showMenu(context),
+        onSecondaryTapDown: onMark == null ? null : (_) => _showMenu(context),
+        borderRadius: BorderRadius.circular(radius),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Center(
+            child: Text(
+              title,
+              maxLines: 1,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: visited ? context.colorScheme.outline : null,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

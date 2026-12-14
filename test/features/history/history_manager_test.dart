@@ -86,6 +86,142 @@ void main() {
         },
       );
 
+      test(
+        'chapter edits merge staged progress and invalidate old saves',
+        () async {
+          final comic = _history('chapter-edit');
+          await manager.addHistory(comic);
+          final reader = manager.openReaderHistory(comic);
+          reader.item.page = 7;
+          final staleSave = reader.stageProgress();
+          var notifications = 0;
+          manager.addListener(() => notifications++);
+          expect(
+            await manager.editChapterHistory(comic.id, comic.type, (current) {
+              expect(current!.page, 7);
+              return current..readEpisode.add('2');
+            }),
+            isTrue,
+          );
+          await staleSave();
+          expect(manager.find(comic.id, comic.type)!.page, 7);
+          expect(manager.find(comic.id, comic.type)!.readEpisode, {'1', '2'});
+          expect(notifications, 1);
+          reader.item.page = 8;
+          await reader.stageProgress()();
+          expect(manager.find(comic.id, comic.type)!.readEpisode, {'1', '2'});
+        },
+      );
+
+      test(
+        'conditional deletion protects active readers and changed history',
+        () async {
+          final comic = _history('chapter-undo');
+          await manager.addHistory(comic);
+          final reader = manager.openReaderHistory(comic);
+          reader.item.page = 9;
+          final save = reader.stageProgress();
+          expect(
+            await manager.deleteChapterHistoryIf(
+              comic.id,
+              comic.type,
+              (current) => current.page == 2,
+            ),
+            isFalse,
+          );
+          await save();
+          expect(manager.find(comic.id, comic.type)!.page, 9);
+          expect(
+            await manager.deleteChapterHistoryIf(
+              comic.id,
+              comic.type,
+              (current) => current.page == 9,
+            ),
+            isFalse,
+          );
+          reader.item.page = 10;
+          await reader.stageProgress()();
+          expect(manager.find(comic.id, comic.type)!.page, 10);
+          reader.release();
+          expect(
+            await manager.deleteChapterHistoryIf(
+              comic.id,
+              comic.type,
+              (current) => current.page == 9,
+            ),
+            isFalse,
+          );
+          expect(
+            await manager.deleteChapterHistoryIf(
+              comic.id,
+              comic.type,
+              (current) => current.page == 10,
+            ),
+            isTrue,
+          );
+          expect(manager.find(comic.id, comic.type), isNull);
+        },
+      );
+
+      test(
+        'chapter edits serialize, skip safely and reject identity changes',
+        () async {
+          final comic = _history('chapter-serial');
+          await manager.addHistory(comic);
+          final first = manager.editChapterHistory(
+            comic.id,
+            comic.type,
+            (current) => current!..readEpisode.add('2'),
+          );
+          final second = manager.editChapterHistory(
+            comic.id,
+            comic.type,
+            (current) => current!..readEpisode.add('3'),
+          );
+          expect(await Future.wait([first, second]), [true, true]);
+          expect(manager.find(comic.id, comic.type)!.readEpisode, {
+            '1',
+            '2',
+            '3',
+          });
+          expect(
+            await manager.editChapterHistory(comic.id, comic.type, (current) {
+              current!.readEpisode.clear();
+              return null;
+            }),
+            isFalse,
+          );
+          expect(manager.find(comic.id, comic.type)!.readEpisode, {
+            '1',
+            '2',
+            '3',
+          });
+          await expectLater(
+            manager.editChapterHistory(
+              comic.id,
+              comic.type,
+              (current) => current!..id = 'other',
+            ),
+            throwsArgumentError,
+          );
+        },
+      );
+
+      test(
+        'chapter edits cannot replace a different source on id-only tables',
+        () async {
+          final comic = _history('same-id');
+          await manager.addHistory(comic);
+          final other = comic.copy()..type = const ComicType(42);
+          await expectLater(
+            manager.editChapterHistory(other.id, other.type, (_) => other),
+            throwsA(isA<SqliteException>()),
+          );
+          expect(manager.find(comic.id, comic.type)!.page, 2);
+          expect(manager.find(other.id, other.type), isNull);
+        },
+      );
+
       test('reopening reads pending progress even while SQLite is locked', () {
         final comic = _history('pending-during-lock');
         final reader = manager.openReaderHistory(comic);
@@ -872,6 +1008,17 @@ void main() {
       await manager.addHistory(existing);
       await manager.addReadDuration(existing, const Duration(seconds: 15));
       await manager.addHistory(_history('new-comic'));
+      final other = _history('legacy-comic')..type = const ComicType(42);
+      expect(
+        await manager.editChapterHistory(other.id, other.type, (_) => other),
+        isTrue,
+      );
+      expect(manager.find(other.id, other.type)!.page, 2);
+      expect(manager.find(existing.id, existing.type)!.page, 7);
+      expect(
+        await manager.deleteChapterHistoryIf(other.id, other.type, (_) => true),
+        isTrue,
+      );
       await manager.waitForAsyncWrites();
 
       final db = sqlite3.open('${dataDir.path}/history.db');

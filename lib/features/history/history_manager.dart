@@ -318,6 +318,104 @@ class HistoryManager with ChangeNotifier {
   Future<void> importHistory(History newItem) =>
       _writeHistory(newItem, replaceMetadata: true);
 
+  // Overlay staged reader coordinates on the committed row without replacing
+  // metadata or duration that may have been updated independently.
+  History? _chapterCurrent(String id, ComicType type) {
+    final stored = _repository.find(id, type.value);
+    final staged = _readerProgress[(id, type.value)]?.snapshot;
+    if (staged == null) return stored;
+    if (stored == null) return staged.copy();
+    return stored
+      ..time = staged.time
+      ..ep = staged.ep
+      ..page = staged.page
+      ..group = staged.group
+      ..chapterTitle = staged.chapterTitle
+      ..groupTitle = staged.groupTitle
+      ..maxPage = staged.maxPage
+      ..maxChapter = staged.maxChapter
+      ..readEpisode = Set.of(staged.readEpisode);
+  }
+
+  /// Atomically edits the latest committed or staged history. Returning null
+  /// skips the write. The callback must not change the record identity.
+  Future<bool> editChapterHistory(
+    String id,
+    ComicType type,
+    History? Function(History? current) edit,
+  ) {
+    final generation = _generation;
+    return _enqueueAsyncWrite(() {
+      if (!isInitialized || generation != _generation) {
+        throw StateError('History edit belongs to a closed connection');
+      }
+      return () async {
+        if (!isInitialized || generation != _generation) {
+          throw StateError('History edit belongs to a closed connection');
+        }
+        History? before;
+        History? after;
+        _repository.chapterTransaction((repository) {
+          before = _chapterCurrent(id, type);
+          after = edit(before?.copy())?.copy();
+          final result = after;
+          if (result == null) return;
+          if (result.id != id || result.type.value != type.value) {
+            throw ArgumentError('History edit cannot change identity');
+          }
+          repository.writeChapterInTransaction(result);
+        });
+        final result = after;
+        if (result == null) return false;
+        final previous = before?.readEpisode ?? <String>{};
+        final added = result.readEpisode.difference(previous);
+        final removed = previous.difference(result.readEpisode);
+        for (final reader in _readers.where(
+          (r) => r._key == (id, type.value),
+        )) {
+          reader.item.readEpisode
+            ..addAll(added)
+            ..removeAll(removed);
+        }
+        _readerProgress.remove((id, type.value));
+        _cachePersistedHistory(id, type.value);
+        notifyListeners();
+        return true;
+      };
+    });
+  }
+
+  /// Undo creation only while no active reader relies on the record.
+  Future<bool> deleteChapterHistoryIf(
+    String id,
+    ComicType type,
+    bool Function(History current) predicate,
+  ) {
+    final generation = _generation;
+    return _enqueueAsyncWrite(() {
+      if (!isInitialized || generation != _generation) {
+        throw StateError('History deletion belongs to a closed connection');
+      }
+      return () async {
+        if (!isInitialized || generation != _generation) {
+          throw StateError('History deletion belongs to a closed connection');
+        }
+        // Retiring an open reader here would silently discard its next save.
+        if (_readers.any((r) => r._key == (id, type.value))) return false;
+        final deleted = _repository.chapterTransaction((repository) {
+          final current = _chapterCurrent(id, type);
+          if (current == null || !predicate(current.copy())) return false;
+          repository.remove(id, type.value);
+          return true;
+        });
+        if (!deleted) return false;
+        _historyCache.refresh(invalidateRecords: true);
+        notifyListeners();
+        return true;
+      };
+    });
+  }
+
   /// Serialize a synchronous external commit with accepted history writes.
   /// The writer must finish its transaction before returning. Cache publication
   /// and completion callbacks run without yielding to later queued mutations.
