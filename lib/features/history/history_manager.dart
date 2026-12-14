@@ -355,7 +355,7 @@ class HistoryManager with ChangeNotifier {
         }
         History? before;
         History? after;
-        _repository.chapterTransaction((repository) {
+        runSqliteTransaction(_db, () {
           before = _chapterCurrent(id, type);
           after = edit(before?.copy())?.copy();
           final result = after;
@@ -363,8 +363,8 @@ class HistoryManager with ChangeNotifier {
           if (result.id != id || result.type.value != type.value) {
             throw ArgumentError('History edit cannot change identity');
           }
-          repository.writeChapterInTransaction(result);
-        });
+          _repository.writeProgress(result);
+        }, immediate: true);
         final result = after;
         if (result == null) return false;
         final previous = before?.readEpisode ?? <String>{};
@@ -385,7 +385,7 @@ class HistoryManager with ChangeNotifier {
     });
   }
 
-  /// Undo creation only while no active reader relies on the record.
+  /// Undo creation only if the latest history still matches the edit.
   Future<bool> deleteChapterHistoryIf(
     String id,
     ComicType type,
@@ -400,15 +400,14 @@ class HistoryManager with ChangeNotifier {
         if (!isInitialized || generation != _generation) {
           throw StateError('History deletion belongs to a closed connection');
         }
-        // Retiring an open reader here would silently discard its next save.
-        if (_readers.any((r) => r._key == (id, type.value))) return false;
-        final deleted = _repository.chapterTransaction((repository) {
+        final deleted = runSqliteTransaction(_db, () {
           final current = _chapterCurrent(id, type);
           if (current == null || !predicate(current.copy())) return false;
-          repository.remove(id, type.value);
+          _repository.remove(id, type.value);
           return true;
-        });
+        }, immediate: true);
         if (!deleted) return false;
+        _readerProgress.remove((id, type.value));
         _historyCache.refresh(invalidateRecords: true);
         notifyListeners();
         return true;

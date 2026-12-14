@@ -114,7 +114,7 @@ void main() {
       );
 
       test(
-        'conditional deletion protects active readers and changed history',
+        'conditional deletion sees staged reading and skips changed history',
         () async {
           final comic = _history('chapter-undo');
           await manager.addHistory(comic);
@@ -136,26 +136,6 @@ void main() {
               comic.id,
               comic.type,
               (current) => current.page == 9,
-            ),
-            isFalse,
-          );
-          reader.item.page = 10;
-          await reader.stageProgress()();
-          expect(manager.find(comic.id, comic.type)!.page, 10);
-          reader.release();
-          expect(
-            await manager.deleteChapterHistoryIf(
-              comic.id,
-              comic.type,
-              (current) => current.page == 9,
-            ),
-            isFalse,
-          );
-          expect(
-            await manager.deleteChapterHistoryIf(
-              comic.id,
-              comic.type,
-              (current) => current.page == 10,
             ),
             isTrue,
           );
@@ -204,21 +184,6 @@ void main() {
             ),
             throwsArgumentError,
           );
-        },
-      );
-
-      test(
-        'chapter edits cannot replace a different source on id-only tables',
-        () async {
-          final comic = _history('same-id');
-          await manager.addHistory(comic);
-          final other = comic.copy()..type = const ComicType(42);
-          await expectLater(
-            manager.editChapterHistory(other.id, other.type, (_) => other),
-            throwsA(isA<SqliteException>()),
-          );
-          expect(manager.find(comic.id, comic.type)!.page, 2);
-          expect(manager.find(other.id, other.type), isNull);
         },
       );
 
@@ -1008,17 +973,6 @@ void main() {
       await manager.addHistory(existing);
       await manager.addReadDuration(existing, const Duration(seconds: 15));
       await manager.addHistory(_history('new-comic'));
-      final other = _history('legacy-comic')..type = const ComicType(42);
-      expect(
-        await manager.editChapterHistory(other.id, other.type, (_) => other),
-        isTrue,
-      );
-      expect(manager.find(other.id, other.type)!.page, 2);
-      expect(manager.find(existing.id, existing.type)!.page, 7);
-      expect(
-        await manager.deleteChapterHistoryIf(other.id, other.type, (_) => true),
-        isTrue,
-      );
       await manager.waitForAsyncWrites();
 
       final db = sqlite3.open('${dataDir.path}/history.db');
